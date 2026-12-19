@@ -5,11 +5,12 @@
 const API_KEY = process.env.DASHSCOPE_API_KEY;
 const BASE_URL = 'https://dashscope.aliyuncs.com/api/v1';
 
+const IMAGE_MODEL = process.env.PIXSHIFT_MODEL || 'qwen-image-2.0';
+
 const STYLE_CONFIGS = {
     'photo-abstract-editorial': {
         name: '极简抽象',
         name_en: 'Photo Abstract Editorial',
-        model: 'qwen-image-edit-max',
         positive_prompt: `
 Transform the uploaded photograph into a refined minimalist abstract editorial image.
 
@@ -74,7 +75,6 @@ watermark
     'classical-painting': {
         name: '中国古画',
         name_en: 'Chinese Classical Painting',
-        model: 'qwen-image-edit-max',
         positive_prompt: `
 Transform the uploaded photograph into an elegant Chinese classical painting.
 
@@ -121,7 +121,6 @@ photo layers
     'american-comic': {
         name: '美式漫画',
         name_en: 'American Comic',
-        model: 'qwen-image-edit-max',
         positive_prompt: `
 Transform the uploaded photograph into a sophisticated American comic-book illustration.
 
@@ -166,7 +165,6 @@ photo background
     'oil-painting': {
         name: '油画',
         name_en: 'Oil Painting',
-        model: 'qwen-image-edit-max',
         positive_prompt: `
 Transform the uploaded photograph into a sophisticated oil painting.
 
@@ -209,7 +207,6 @@ photo background
     'watercolor': {
         name: '水彩',
         name_en: 'Watercolor',
-        model: 'qwen-image-edit-max',
         positive_prompt: `
 Transform the uploaded photograph into a refined watercolor painting.
 
@@ -253,7 +250,6 @@ photo background
     'analog-film': {
         name: '胶片摄影',
         name_en: 'Analog Film',
-        model: 'qwen-image-edit-max',
         positive_prompt: `
 Transform the uploaded photograph into a high-end analog film photograph.
 
@@ -324,7 +320,7 @@ module.exports = async (req, res) => {
     if (req.method === 'GET') {
         return res.status(200).json({
             success: true,
-            endpoint: 'PixShift AI Photo Style Transfer API',
+            endpoint: 'PixShift AI Photo Style Transfer API', model: IMAGE_MODEL,
             method: 'POST',
             description: '上传照片并选择视觉风格，通过 AI 生成风格化图片',
             availableStyles: getStyleList(),
@@ -362,7 +358,7 @@ module.exports = async (req, res) => {
             }
 
             const requestBody = {
-                model: styleConfig.model,
+                model: IMAGE_MODEL,
                 input: {
                     messages: [
                         {
@@ -396,10 +392,14 @@ module.exports = async (req, res) => {
                 }
             );
 
-            const data = await response.json();
-
-            if (!response.ok) {
-                throw new Error(data.message || data.error || `DashScope API error: ${response.status}`);
+            const data = await response.json().catch(() => null);
+            if (!response.ok || !data || (data.code && !data.output)) {
+                const code = /^[\w.-]{1,80}$/.test(data?.code || '') ? data.code : 'ModelResponseError';
+                const request_id = data?.request_id;
+                console.error('PixShift model error', { status: response.status, code, request_id });
+                return res.status(response.ok ? 502 : response.status).json({
+                    success: false, code, request_id
+                });
             }
 
             const content = data?.output?.choices?.[0]?.message?.content;
@@ -426,11 +426,10 @@ module.exports = async (req, res) => {
                 request_id: data.request_id
             });
         } catch (error) {
-            console.error('PixShift API Error:', error.message);
-            return res.status(500).json({
-                success: false,
-                error: error.message || '图像处理失败'
-            });
+            const timeout = error.name === 'TimeoutError';
+            const code = timeout ? 'ModelTimeout' : error.cause?.code || 'ImageProcessingError';
+            console.error('PixShift API Error:', code);
+            return res.status(timeout ? 504 : 502).json({ success: false, code });
         }
     }
 

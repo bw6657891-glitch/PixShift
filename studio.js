@@ -89,15 +89,31 @@ async function load(file){
   }catch{failed=true}
   finally{bitmap?.close();busy=false;refresh();if(failed)message("无法读取图片，请检查文件或更换照片。")}
 }
+function generationError(status,data={}){
+  const code=String(data.code||"");
+  const hint=code+" "+String(data.error||"");
+  const reason=
+    /Arrearage|InsufficientBalance|PrepaidBill|FreeTier|AllocationQuota/i.test(hint) || status===402 ? "模型账户余额或额度不足，请检查百炼控制台。":
+    /InvalidApiKey|InvalidAccessKey|密钥未配置/i.test(hint) || status===401 ? "模型鉴权失败，请检查 Vercel 中的密钥和服务地域。":
+    /DataInspection|ContentModeration|Inappropriate/i.test(hint) ? "图片或描述未通过内容审核，请更换素材。":
+    /ModelNotFound|ModelAccess|AccessDenied/i.test(hint) || status===403 ? "请检查模型名称、地域和调用权限。":
+    status===413 ? "图片上传后仍过大，请缩小尺寸或压缩后重试。":
+    status===429 || /Throttling|RateLimit/i.test(hint) ? "模型请求过于频繁，请稍后重试。":
+    status===504 || /timeout|timed out/i.test(hint) ? "生成超时，请先确认本次请求状态。":
+    status===400 || /InvalidParameter/i.test(hint) ? "图片或生成参数不符合模型要求，请检查文件和参数。":
+    status===404 ? "未找到生成接口，请使用 Vercel 站点。":
+    "生成服务未返回可用图片，请查看 Vercel 运行日志。";
+  const ref=[status,code,data.request_id].filter(v=>v&&/^[\w.-]{1,80}$/.test(v)).join(" · ");
+  return reason+"（"+ref+"）";
+}
 $("generate").onclick=async()=>{
   if(!original||busy||!available)return;
   busy=true;refresh();let error="";
   try{
     const res=await fetch("/api/dunhuang-render",{method:"POST",headers:{"Content-Type":"application/json"},
       body:JSON.stringify({style_id:styles[selected][0],image_base64:original}),signal:AbortSignal.timeout(75000)});
-    if(!res.headers.get("Content-Type")?.includes("application/json")) throw Error("生成服务未就绪，请检查后端部署。");
-    const data=await res.json();
-    if(!res.ok||!data.success||!/^https:\/\//.test(data.imageUrl))throw Error("生成失败，请检查模型服务配置或稍后重试。");
+    const data=await res.json().catch(()=>null);
+    if(!res.ok||!data?.success||!/^https:\/\//.test(data.imageUrl))throw Error(generationError(res.status,data||{}));
     result={imageUrl:data.imageUrl,styleName:styles[selected][2],timestamp:new Date().toISOString()};
     comparing=false;entries.unshift(result);entries=entries.slice(0,12);save();
     $("art").scrollIntoView({block:"center",behavior:"smooth"});
