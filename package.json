@@ -1,7 +1,7 @@
 {
-  "name": "api-server",
+  "name": "pixshift",
   "version": "1.0.0",
-  "scripts": {},
+  "scripts": {"start":"node server.cjs"},
   "engines": {
     "node": "24.x"
   }
